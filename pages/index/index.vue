@@ -6,7 +6,11 @@
         <text class="device-name">DragonPilot</text>
         <text class="device-ip">{{ deviceIP }}</text>
       </view>
-      <view class="connection-status" :class="connectionStatusClass">
+      <view 
+        class="connection-status" 
+        :class="connectionStatusClass"
+        @click="showConnectDialog = true"
+      >
         <text class="status-text">{{ connectionStatusText }}</text>
       </view>
     </view>
@@ -110,7 +114,7 @@
             <input 
               v-model="tempDeviceIP"
               class="ip-input"
-              placeholder="192.168.1.100"
+              placeholder="请连接"
               type="text"
             />
           </view>
@@ -141,8 +145,8 @@ export default {
   },
   data() {
     return {
-      deviceIP: '192.168.1.100',
-      tempDeviceIP: '192.168.1.100',
+      deviceIP: '10.255.128.114',
+      tempDeviceIP: '10.255.128.114',
       isConnected: false,
       autoConnect: true,
       showModelSelector: false,
@@ -210,7 +214,7 @@ export default {
     },
 
     // 连接设备
-    connectToDevice() {
+    async connectToDevice() {
       if (!this.tempDeviceIP) {
         uni.showToast({
           title: '请输入设备IP',
@@ -219,14 +223,49 @@ export default {
         return
       }
 
-      this.deviceIP = this.tempDeviceIP
-      this.showConnectDialog = false
-      this.isConnected = true
+      // 验证IP格式
+      const ipRegex = /^(\d{1,3}\.){3}\d{1,3}$/
+      if (!ipRegex.test(this.tempDeviceIP)) {
+        uni.showToast({
+          title: '请输入有效的IP地址',
+          icon: 'none'
+        })
+        return
+      }
 
-      uni.showToast({
-        title: '连接成功',
-        icon: 'success'
+      uni.showLoading({
+        title: '连接中...'
       })
+
+      try {
+        // 创建临时API实例测试连接
+        const tempAPI = new DeviceAPI(this.tempDeviceIP)
+        const result = await tempAPI.testConnection()
+        
+        if (result.success) {
+          this.deviceIP = this.tempDeviceIP
+          this.saveDeviceIP(this.tempDeviceIP)
+          this.initAPIs()
+          this.showConnectDialog = false
+          this.isConnected = true
+
+          uni.showToast({
+            title: '连接成功',
+            icon: 'success'
+          })
+        } else {
+          throw new Error(result.message)
+        }
+      } catch (error) {
+        console.error('连接设备失败:', error)
+        uni.showToast({
+          title: '连接失败: ' + (error.message || '网络错误'),
+          icon: 'none',
+          duration: 2000
+        })
+      } finally {
+        uni.hideLoading()
+      }
     },
 
     // 视频连接成功
@@ -377,6 +416,13 @@ export default {
   .connection-status {
     padding: 4px 12px;
     border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    
+    &:active {
+      opacity: 0.8;
+      transform: scale(0.95);
+    }
     
     &.status-connected {
       background-color: rgba(72, 187, 120, 0.2);

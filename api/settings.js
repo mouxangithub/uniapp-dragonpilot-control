@@ -21,6 +21,23 @@ class SettingsAPI {
     }
   }
 
+  // 获取设置项元数据（配置信息）
+  async getSettingsMeta() {
+    try {
+      const response = await request({
+        url: `${this.baseURL}/api/settings/meta`,
+        method: 'GET',
+        timeout: 5000
+      })
+      // 返回的数据结构应该是 { settings: [...] }
+      return response.data
+    } catch (error) {
+      console.error('获取设置项元数据失败:', error)
+      // 如果接口不存在，返回 null，使用默认配置
+      return null
+    }
+  }
+
   // 保存设置
   async saveSetting(key, value) {
     try {

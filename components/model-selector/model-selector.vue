@@ -151,24 +151,24 @@ export default {
         this.searchText = ''
         this.filterModels()
       }
-    }
+    },
 
     // 搜索输入
     onSearchInput(e) {
       this.searchText = e.value
       this.filterModels()
-    }
+    },
 
     // 清除搜索
     onSearchClear() {
       this.searchText = ''
       this.filterModels()
-    }
+    },
 
     // 搜索确认
     onSearchConfirm() {
       this.filterModels()
-    }
+    },
 
     // 过滤车型
     filterModels() {
