@@ -3,7 +3,7 @@
     <!-- 设备信息栏 -->
     <view class="status-bar">
       <view class="device-info">
-        <text class="device-name">设备设置</text>
+        <text class="device-name">Op设备</text>
         <text class="device-ip">{{ deviceIP }}</text>
       </view>
       <view class="connection-status" :class="connectionStatusClass">
@@ -20,6 +20,26 @@
 
       <!-- 设置列表 -->
       <view v-else class="settings-list">
+        <!-- 车型选择 -->
+        <view class="settings-group">
+          <view class="group-header">
+            <text class="group-title">车型选择</text>
+          </view>
+          
+          <view class="setting-item model-selector-item" @click="openModelSelector">
+            <view class="setting-info">
+              <text class="setting-label">车辆型号</text>
+              <text class="setting-desc">选择您的车辆型号或使用AUTO自动检测</text>
+            </view>
+            <view class="setting-value-full">
+              <view class="value-container">
+                <text class="value-text">{{ selectedModel || '[AUTO]' }}</text>
+                <text class="arrow">›</text>
+              </view>
+            </view>
+          </view>
+        </view>
+
         <!-- 动态渲染设置组 -->
         <view 
           v-for="group in settingsGroups" 
@@ -34,20 +54,66 @@
             v-for="item in group.items" 
             :key="item.key"
             class="setting-item"
-            @click="handleSettingClick(item)"
+            :class="{ 'local-setting': item.storage === 'local', 'dependent': item.dependsOn && !getSettingValue(item.dependsOn) }"
+            :style="{ display: item.dependsOn && !getSettingValue(item.dependsOn) ? 'none' : 'flex' }"
+            @click="item.type !== 'switch' && item.type !== 'number' && item.type !== 'select' ? handleSettingClick(item) : null"
           >
             <view class="setting-info">
               <text class="setting-label">{{ item.label || item.key }}</text>
               <text class="setting-desc" v-html="formatDescription(item.desc)"></text>
             </view>
             <view class="setting-value">
-              <text v-if="item.type === 'switch'" class="switch-indicator">
-                {{ getSettingValue(item.key) ? '开' : '关' }}
-              </text>
-              <text v-else class="value-text">
-                {{ formatSettingValue(item.key, getSettingValue(item.key), item) }}
-              </text>
-              <text class="arrow">›</text>
+              <switch 
+                v-if="item.type === 'switch'"
+                :checked="getSettingValue(item.key) || false"
+                @change="onSwitchChange(item.key, $event)"
+                color="#4299e1"
+                class="setting-switch"
+              />
+              <view v-else-if="item.type === 'number'" class="stepper" @click.stop>
+                <button 
+                  class="stepper-btn"
+                  :disabled="getSettingValue(item.key) <= (item.min_val || 0)"
+                  @click="adjustNumberInline(item, -(item.step || 1))"
+                >
+                  −
+                </button>
+                <text class="stepper-value">
+                  {{ formatSettingValue(item.key, getSettingValue(item.key), item) }}
+                </text>
+                <button 
+                  class="stepper-btn"
+                  :disabled="getSettingValue(item.key) >= (item.max_val || 100)"
+                  @click="adjustNumberInline(item, item.step || 1)"
+                >
+                  +
+                </button>
+              </view>
+              <view v-else-if="item.type === 'select'" class="stepper" @click.stop>
+                <button 
+                  class="stepper-btn"
+                  :disabled="getSettingValue(item.key) <= 0"
+                  @click="selectOptionInline(item, -1)"
+                >
+                  &lt;
+                </button>
+                <text class="stepper-value">
+                  {{ formatSettingValue(item.key, getSettingValue(item.key), item) }}
+                </text>
+                <button 
+                  class="stepper-btn"
+                  :disabled="getSettingValue(item.key) >= ((item.options && item.options.length - 1) || 0)"
+                  @click="selectOptionInline(item, 1)"
+                >
+                  &gt;
+                </button>
+              </view>
+              <view v-else class="value-container" @click.stop="handleSettingClick(item)">
+                <text class="value-text">
+                  {{ formatSettingValue(item.key, getSettingValue(item.key), item) }}
+                </text>
+                <text class="arrow">›</text>
+              </view>
             </view>
           </view>
         </view>
@@ -62,106 +128,110 @@
             class="action-btn danger-btn"
             @click="handleReboot"
           >
-            <text class="btn-icon">🔄</text>
             <text class="btn-text">重启设备</text>
           </button>
         </view>
       </view>
     </scroll-view>
 
-    <!-- 设置编辑弹窗 -->
-    <uni-popup ref="editPopup" type="center" :show="showEditDialog">
-      <view class="edit-dialog">
-        <view class="dialog-header">
-          <text class="dialog-title">{{ currentSetting?.label }}</text>
+    <!-- 车型选择弹窗 -->
+    <view 
+      v-if="showModelSelector" 
+      class="model-popup-overlay" 
+      @click="closeModelSelector"
+      @touchmove.prevent
+    >
+      <view 
+        class="model-selector-popup" 
+        :style="{ transform: `translateY(${dragCurrentY}px)` }"
+        @click.stop
+        @touchstart="onDragStart"
+        @touchmove="onDragMove"
+        @touchend="onDragEnd"
+      >
+        <!-- 拖拽指示条 -->
+        <view class="popup-handle"></view>
+        
+        <!-- 标题栏（可拖动区域） -->
+        <view 
+          class="popup-header"
+          @touchstart.stop="onDragStart"
+          @touchmove.stop="onDragMove"
+          @touchend.stop="onDragEnd"
+        >
+          <text class="popup-title">选择车型</text>
+          <view class="close-btn" @click="closeModelSelector">
+            <text class="close-icon">✕</text>
+          </view>
         </view>
-        <view class="dialog-content">
-          <!-- 描述信息 -->
-          <view v-if="currentSetting?.desc" class="setting-desc-dialog">
-            <text class="desc-text" v-html="formatDescription(currentSetting.desc)"></text>
+        
+        <!-- 搜索框 -->
+        <view class="search-section">
+          <view class="search-wrapper">
+            <text class="search-icon">🔍</text>
+            <input
+              v-model="modelSearchText"
+              class="search-input"
+              type="text"
+              placeholder="搜索车型..."
+              @input="filterModelList"
+            />
+            <view v-if="modelSearchText" class="search-clear" @click="clearSearch">
+              <text>✕</text>
+            </view>
+          </view>
+        </view>
+        
+        <!-- 车型列表 -->
+        <scroll-view scroll-y class="model-list-popup" :scroll-top="scrollTop">
+          <!-- AUTO选项 -->
+          <view 
+            class="model-item-popup auto-option"
+            :class="{ active: selectedModel === '' }"
+            @click="selectModel('')"
+          >
+            <view class="model-item-content">
+              <text class="model-name">[AUTO] 自动检测</text>
+              <text class="model-desc">自动识别车辆型号</text>
+            </view>
+            <view v-if="selectedModel === ''" class="check-icon-wrapper">
+              <text class="check-icon">✓</text>
+            </view>
           </view>
           
-          <!-- 开关类型 -->
-          <view v-if="currentSetting?.type === 'switch'" class="switch-container">
-            <text class="switch-label">{{ currentSetting.label }}</text>
-            <switch 
-              :checked="editValue"
-              @change="onSwitchChange"
-              color="#4299e1"
-            />
-          </view>
-
-          <!-- 数字输入类型 -->
-          <view v-else-if="currentSetting?.type === 'number'" class="input-group">
-            <text class="input-label">{{ currentSetting.label }}</text>
-            <view class="number-input-container">
-              <input 
-                v-model.number="editValue"
-                class="number-input"
-                type="number"
-                :min="currentSetting.min_val"
-                :max="currentSetting.max_val"
-                :step="currentSetting.step || 1"
-                :placeholder="currentSetting.placeholder || '请输入数字'"
-              />
-              <text v-if="currentSetting.suffix" class="input-suffix">{{ currentSetting.suffix }}</text>
-            </view>
-            <view v-if="currentSetting.special_value_text" class="special-value-hint">
-              <text class="hint-text">{{ currentSetting.special_value_text }} = {{ currentSetting.min_val || 0 }}</text>
-            </view>
-            <view class="number-controls">
-              <button 
-                class="number-btn"
-                :disabled="editValue <= (currentSetting.min_val || 0)"
-                @click="adjustNumber(-(currentSetting.step || 1))"
-              >
-                −
-              </button>
-              <text class="number-display">{{ formatSettingValue(currentSetting.key, editValue, currentSetting) }}</text>
-              <button 
-                class="number-btn"
-                :disabled="editValue >= (currentSetting.max_val || 100)"
-                @click="adjustNumber(currentSetting.step || 1)"
-              >
-                +
-              </button>
-            </view>
-          </view>
-
-          <!-- 文本输入类型 -->
-          <view v-else-if="currentSetting?.type === 'text'" class="input-group">
-            <text class="input-label">{{ currentSetting.label }}</text>
-            <input 
-              v-model="editValue"
-              class="text-input"
-              type="text"
-              :placeholder="currentSetting.placeholder"
-            />
-          </view>
-
-          <!-- 选择类型 -->
-          <view v-else-if="currentSetting?.type === 'select'" class="select-group">
-            <text class="input-label">{{ currentSetting.label }}</text>
-            <scroll-view scroll-y class="select-options">
+          <!-- 按品牌分组 -->
+          <template v-for="(models, brand) in filteredModelList" :key="brand">
+            <view class="brand-section-popup">
+              <view class="brand-title-popup">{{ brand }}</view>
               <view 
-                v-for="option in currentSetting.options"
-                :key="option.value !== undefined ? option.value : option"
-                class="select-option"
-                :class="{ active: editValue === (option.value !== undefined ? option.value : option) }"
-                @click="selectOption(option.value !== undefined ? option.value : option)"
+                v-for="model in models"
+                :key="model"
+                class="model-item-popup"
+                :class="{ active: model === selectedModel }"
+                @click="selectModel(model)"
               >
-                <text class="option-text">{{ option.label || option }}</text>
-                <text v-if="editValue === (option.value !== undefined ? option.value : option)" class="check-icon">✓</text>
+                <view class="model-item-content">
+                  <text class="model-name">{{ model }}</text>
+                </view>
+                <view v-if="model === selectedModel" class="check-icon-wrapper">
+                  <text class="check-icon">✓</text>
+                </view>
               </view>
-            </scroll-view>
+            </view>
+          </template>
+          
+          <!-- 无搜索结果 -->
+          <view v-if="hasNoModelResults" class="no-results-popup">
+            <text class="no-results-icon">🔍</text>
+            <text class="no-results-text">未找到匹配的车型</text>
+            <text class="no-results-hint">请尝试其他关键词</text>
           </view>
-        </view>
-        <view class="dialog-actions">
-          <button class="dialog-btn secondary" @click="cancelEdit">取消</button>
-          <button class="dialog-btn primary" @click="saveSetting">保存</button>
-        </view>
+        </scroll-view>
       </view>
-    </uni-popup>
+    </view>
+    
+    <!-- 自定义TabBar -->
+    <CustomTabbar />
   </view>
 </template>
 
@@ -171,6 +241,9 @@ import DeviceAPI from '@/api/device'
 
 export default {
   name: 'Settings',
+  components: {
+    CustomTabbar: () => import('@/components/custom-tabbar/custom-tabbar.vue')
+  },
   data() {
     return {
       deviceIP: '',
@@ -182,7 +255,18 @@ export default {
       currentSetting: null,
       editValue: null,
       settingsAPI: null,
-      deviceAPI: null
+      deviceAPI: null,
+      // 车型选择相关
+      showModelSelector: false,
+      modelSearchText: '',
+      selectedModel: '',
+      modelList: {},
+      filteredModelList: {},
+      scrollTop: 0,
+      // 拖动相关
+      dragStartY: 0,
+      dragCurrentY: 0,
+      isDragging: false
     }
   },
   computed: {
@@ -194,6 +278,10 @@ export default {
     },
     connectionStatusText() {
       return this.isConnected ? '已连接' : '未连接'
+    },
+    hasNoModelResults() {
+      return this.modelSearchText && 
+             Object.keys(this.filteredModelList).length === 0
     }
   },
   onLoad(options) {
@@ -241,20 +329,66 @@ export default {
 
       this.loading = true
       try {
-        // 获取设置项元数据（包含当前值）
-        const metaData = await this.settingsAPI.getSettingsMeta().catch(() => null)
+        // 加载本地设置
+        const localSettings = this.loadLocalSettings()
         
-        if (metaData && metaData.settings) {
+        // 获取远程设置配置
+        const config = await this.settingsAPI.getConfig().catch(() => null)
+        
+        if (config && config.settings) {
           // 解析返回的数据结构
-          this.settingsGroups = this.parseSettingsMeta(metaData.settings)
+          this.settingsGroups = this.parseSettingsMeta(config.settings)
           
           // 从设置项中提取当前值到 settings 对象
-          this.extractSettingsValues(metaData.settings)
+          this.extractSettingsValues(config.settings)
+          
+          // 添加本地设置组
+          this.settingsGroups.unshift({
+            name: '视觉',
+            items: [
+              {
+                key: 'HudModeEnabled',
+                label: '平视显示器 (HUD) 模式',
+                desc: '镜像显示以便风挡玻璃投影。',
+                type: 'switch',
+                current_value: localSettings.HudModeEnabled || false,
+                storage: 'local'
+              },
+              {
+                key: 'ShowVideoInHud',
+                label: '显示视频',
+                desc: '在HUD模式下显示或隐藏视频流。',
+                type: 'switch',
+                current_value: localSettings.ShowVideoInHud !== false,
+                storage: 'local',
+                dependsOn: 'HudModeEnabled'
+              }
+            ]
+          })
         } else {
-          // 如果没有元数据，尝试从 config 接口获取
-          const config = await this.settingsAPI.getConfig().catch(() => ({}))
-          this.settings = config || {}
-          this.settingsGroups = this.generateSettingsGroups()
+          // 如果没有远程设置，只显示本地设置
+          this.settingsGroups = [{
+            name: '视觉',
+            items: [
+              {
+                key: 'HudModeEnabled',
+                label: '平视显示器 (HUD) 模式',
+                desc: '镜像显示以便风挡玻璃投影。',
+                type: 'switch',
+                current_value: localSettings.HudModeEnabled || false,
+                storage: 'local'
+              },
+              {
+                key: 'ShowVideoInHud',
+                label: '显示视频',
+                desc: '在HUD模式下显示或隐藏视频流。',
+                type: 'switch',
+                current_value: localSettings.ShowVideoInHud !== false,
+                storage: 'local',
+                dependsOn: 'HudModeEnabled'
+              }
+            ]
+          }]
         }
         
         this.isConnected = true
@@ -269,6 +403,21 @@ export default {
       } finally {
         this.loading = false
         uni.stopPullDownRefresh()
+      }
+      
+      // 加载车型列表（在设置加载完成后）
+      if (this.deviceAPI) {
+        this.loadModels()
+      }
+    },
+
+    // 加载本地设置
+    loadLocalSettings() {
+      try {
+        return this.settingsAPI ? this.settingsAPI.getLocalSettings() : {}
+      } catch (error) {
+        console.error('加载本地设置失败:', error)
+        return {}
       }
     },
 
@@ -415,8 +564,20 @@ export default {
       }
       
       // 如果是选择类型，显示选项文本
-      if (item && item.type === 'select' && item.options && item.options[value] !== undefined) {
-        return item.options[value]
+      if (item && item.type === 'select' && item.options) {
+        // 查找匹配的选项
+        const option = item.options.find(opt => {
+          const optValue = opt.value !== undefined ? opt.value : opt
+          return optValue === value
+        })
+        if (option) {
+          return option.label || option
+        }
+        // 如果options是数组，直接使用索引
+        if (Array.isArray(item.options) && typeof value === 'number' && item.options[value] !== undefined) {
+          const opt = item.options[value]
+          return typeof opt === 'string' ? opt : (opt.label || opt)
+        }
       }
       
       // 添加后缀
@@ -441,36 +602,172 @@ export default {
       } else {
         this.editValue = item.type === 'switch' ? false : (item.type === 'number' ? 0 : '')
       }
-      
-      // 如果是开关类型，直接切换
-      if (item.type === 'switch') {
-        this.toggleSwitch(item.key)
-        return
-      }
 
-      // 其他类型显示编辑弹窗
+      // 显示编辑弹窗
       this.showEditDialog = true
     },
 
-    // 切换开关
-    async toggleSwitch(key) {
-      if (!this.settingsAPI) return
+    // Switch组件变化事件
+    onSwitchChange(key, event) {
+      if (!this.settingsAPI) {
+        console.warn('SettingsAPI not initialized')
+        return
+      }
 
-      const currentValue = this.getSettingValue(key)
-      const newValue = !currentValue
+      // 获取新值，兼容不同的事件格式
+      let newValue
+      if (event && event.detail && event.detail.value !== undefined) {
+        newValue = event.detail.value
+      } else if (typeof event === 'boolean') {
+        newValue = event
+      } else {
+        console.error('Invalid switch event format:', event)
+        return
+      }
 
+      console.log(`Switch changed: ${key} = ${newValue}`)
+
+      // 检查是否为本地设置
+      const settingItem = this.findSettingItem(key)
+      if (settingItem && settingItem.storage === 'local') {
+        // 保存到本地
+        this.settingsAPI.updateLocalSetting(key, newValue)
+        this.settings[key] = newValue
+        
+        // 更新设置项的值
+        settingItem.current_value = newValue
+        
+        // 处理依赖关系
+        if (key === 'HudModeEnabled') {
+          this.updateDependentSettings('HudModeEnabled', newValue)
+        }
+        
+        return
+      }
+
+      // 远程设置
+      this.saveSwitchSetting(key, newValue, settingItem)
+    },
+
+    // 保存开关设置（远程）
+    async saveSwitchSetting(key, newValue, settingItem) {
+      console.log(`Saving switch setting: ${key} = ${newValue}`)
+      
+      try {
+        await this.settingsAPI.saveSetting(key, newValue)
+        console.log(`Successfully saved: ${key} = ${newValue}`)
+        
+        this.settings[key] = newValue
+        
+        // 更新设置项的值
+        if (settingItem) {
+          settingItem.current_value = newValue
+        }
+      } catch (error) {
+        console.error('保存设置失败:', error)
+        // 恢复原值
+        const currentValue = this.getSettingValue(key)
+        this.settings[key] = currentValue
+        if (settingItem) {
+          settingItem.current_value = currentValue
+        }
+        uni.showToast({
+          title: '保存失败',
+          icon: 'none'
+        })
+      }
+    },
+
+    // 查找设置项
+    findSettingItem(key) {
+      for (const group of this.settingsGroups) {
+        const item = group.items.find(i => i.key === key)
+        if (item) return item
+      }
+      return null
+    },
+
+    // 更新依赖设置
+    updateDependentSettings(key, value) {
+      for (const group of this.settingsGroups) {
+        group.items.forEach(item => {
+          if (item.dependsOn === key) {
+            // 根据依赖关系显示/隐藏
+            // 这里可以添加UI更新逻辑
+          }
+        })
+      }
+    },
+
+    // 对话框中的开关变化
+    onDialogSwitchChange(e) {
+      this.editValue = e.detail.value
+    },
+
+    // 选择选项（内联，立即保存）
+    async selectOptionInline(item, step) {
+      if (!this.settingsAPI || !item) return
+
+      const currentValue = this.getSettingValue(item.key)
+      if (currentValue === null || currentValue === undefined) return
+
+      // step是-1或1，表示向左或向右移动
+      const newIndex = Number(currentValue) + step
+      const minIndex = 0
+      const maxIndex = item.options ? item.options.length - 1 : 0
+      
+      if (newIndex < minIndex || newIndex > maxIndex) return
+
+      // 检查是否为本地设置
+      if (item.storage === 'local') {
+        // 保存到本地
+        this.settingsAPI.updateLocalSetting(item.key, newIndex)
+        this.settings[item.key] = newIndex
+        item.current_value = newIndex
+        return
+      }
+
+      // 远程设置
+      try {
+        await this.settingsAPI.saveSetting(item.key, newIndex)
+        this.settings[item.key] = newIndex
+        item.current_value = newIndex
+      } catch (error) {
+        console.error('保存设置失败:', error)
+        uni.showToast({
+          title: '保存失败',
+          icon: 'none'
+        })
+      }
+    },
+
+    // 选择选项（在对话框中，立即保存并关闭）
+    async selectOption(value) {
+      this.editValue = value
+      
+      // 立即保存
+      if (!this.settingsAPI || !this.currentSetting) return
+
+      // 检查是否为本地设置
+      if (this.currentSetting.storage === 'local') {
+        // 保存到本地
+        this.settingsAPI.updateLocalSetting(this.currentSetting.key, value)
+        this.settings[this.currentSetting.key] = value
+        this.currentSetting.current_value = value
+        this.showEditDialog = false
+        return
+      }
+
+      // 远程设置
       uni.showLoading({
         title: '保存中...'
       })
 
       try {
-        await this.settingsAPI.saveSetting(key, newValue)
-        this.settings[key] = newValue
-        
-        uni.showToast({
-          title: '保存成功',
-          icon: 'success'
-        })
+        await this.settingsAPI.saveSetting(this.currentSetting.key, value)
+        this.settings[this.currentSetting.key] = value
+        this.currentSetting.current_value = value
+        this.showEditDialog = false
       } catch (error) {
         console.error('保存设置失败:', error)
         uni.showToast({
@@ -482,17 +779,43 @@ export default {
       }
     },
 
-    // 开关变化
-    onSwitchChange(e) {
-      this.editValue = e.detail.value
+    // 调整数字（在列表中直接调整）
+    async adjustNumberInline(item, step) {
+      if (!this.settingsAPI || !item) return
+
+      const currentValue = this.getSettingValue(item.key)
+      if (currentValue === null || currentValue === undefined) return
+
+      const newValue = Number(currentValue) + step
+      const min = item.min_val !== undefined ? item.min_val : 0
+      const max = item.max_val !== undefined ? item.max_val : 100
+      
+      if (newValue < min || newValue > max) return
+
+      // 检查是否为本地设置
+      if (item.storage === 'local') {
+        // 保存到本地
+        this.settingsAPI.updateLocalSetting(item.key, newValue)
+        this.settings[item.key] = newValue
+        item.current_value = newValue
+        return
+      }
+
+      // 远程设置
+      try {
+        await this.settingsAPI.saveSetting(item.key, newValue)
+        this.settings[item.key] = newValue
+        item.current_value = newValue
+      } catch (error) {
+        console.error('保存设置失败:', error)
+        uni.showToast({
+          title: '保存失败',
+          icon: 'none'
+        })
+      }
     },
 
-    // 选择选项
-    selectOption(value) {
-      this.editValue = value
-    },
-
-    // 调整数字
+    // 调整数字（在对话框中调整）
     adjustNumber(step) {
       if (this.currentSetting && this.currentSetting.type === 'number') {
         const newValue = Number(this.editValue) + step
@@ -502,6 +825,23 @@ export default {
         if (newValue >= min && newValue <= max) {
           this.editValue = newValue
         }
+      }
+    },
+
+    // 文本输入失去焦点时自动保存
+    async handleTextBlur() {
+      // 延迟一下，避免与点击保存按钮冲突
+      setTimeout(() => {
+        if (this.showEditDialog && this.currentSetting?.type === 'text') {
+          this.saveSetting()
+        }
+      }, 200)
+    },
+
+    // 文本输入确认时自动保存
+    handleTextConfirm() {
+      if (this.showEditDialog && this.currentSetting?.type === 'text') {
+        this.saveSetting()
       }
     },
 
@@ -520,6 +860,20 @@ export default {
     async saveSetting() {
       if (!this.settingsAPI || !this.currentSetting) return
 
+      // 检查是否为本地设置
+      if (this.currentSetting.storage === 'local') {
+        // 保存到本地
+        this.settingsAPI.updateLocalSetting(this.currentSetting.key, this.editValue)
+        this.settings[this.currentSetting.key] = this.editValue
+        
+        // 更新设置项的值
+        this.currentSetting.current_value = this.editValue
+        
+        this.showEditDialog = false
+        return
+      }
+
+      // 远程设置
       uni.showLoading({
         title: '保存中...'
       })
@@ -527,12 +881,11 @@ export default {
       try {
         await this.settingsAPI.saveSetting(this.currentSetting.key, this.editValue)
         this.settings[this.currentSetting.key] = this.editValue
-        this.showEditDialog = false
         
-        uni.showToast({
-          title: '保存成功',
-          icon: 'success'
-        })
+        // 更新设置项的值
+        this.currentSetting.current_value = this.editValue
+        
+        this.showEditDialog = false
       } catch (error) {
         console.error('保存设置失败:', error)
         uni.showToast({
@@ -549,6 +902,178 @@ export default {
       this.showEditDialog = false
       this.currentSetting = null
       this.editValue = null
+    },
+
+    // 打开车型选择器
+    openModelSelector() {
+      console.log('打开车型选择器')
+      // 确保车型列表已加载
+      if (Object.keys(this.modelList).length === 0) {
+        this.loadModels()
+      } else {
+        // 重置搜索
+        this.modelSearchText = ''
+        this.filterModelList()
+      }
+      
+      this.showModelSelector = true
+      // 阻止背景滚动
+      this.preventBodyScroll(true)
+      // 重置拖动状态
+      this.dragStartY = 0
+      this.dragCurrentY = 0
+      this.isDragging = false
+    },
+
+    // 加载车型列表
+    async loadModels() {
+      if (!this.deviceAPI) return
+      
+      try {
+        const data = await this.deviceAPI.getModels()
+        this.modelList = data.model_list || {}
+        // 只有当API返回了selected_model时才更新，避免覆盖已选择的值
+        if (data.selected_model !== undefined && data.selected_model !== null) {
+          this.selectedModel = data.selected_model
+        }
+        this.filterModelList()
+      } catch (error) {
+        console.error('加载车型列表失败:', error)
+        // 失败时不清空已选择的车型，只清空列表
+        this.modelList = {}
+        // 不重置selectedModel，保持当前选择
+        this.filterModelList()
+      }
+    },
+
+
+    // 过滤车型列表
+    filterModelList() {
+      if (!this.modelSearchText.trim()) {
+        this.filteredModelList = { ...this.modelList }
+        return
+      }
+
+      const searchTerm = this.modelSearchText.toLowerCase()
+      const filtered = {}
+
+      Object.keys(this.modelList).forEach(brand => {
+        const brandMatch = brand.toLowerCase().includes(searchTerm)
+        const matchedModels = this.modelList[brand].filter(model => 
+          model.toLowerCase().includes(searchTerm) || brandMatch
+        )
+
+        if (matchedModels.length > 0) {
+          filtered[brand] = matchedModels
+        }
+      })
+
+      this.filteredModelList = filtered
+      // 重置滚动位置
+      this.scrollTop = 0
+    },
+
+    // 清除搜索
+    clearSearch() {
+      this.modelSearchText = ''
+      this.filterModelList()
+    },
+
+    // 选择车型
+    async selectModel(model) {
+      if (!this.deviceAPI) return
+      
+      if (model === this.selectedModel) {
+        this.closeModelSelector()
+        return
+      }
+
+      uni.showLoading({
+        title: '正在选择...'
+      })
+
+      try {
+        await this.deviceAPI.selectModel(model)
+        this.selectedModel = model
+        this.closeModelSelector()
+        
+        uni.showToast({
+          title: '车型已更新',
+          icon: 'success'
+        })
+      } catch (error) {
+        console.error('选择车型失败:', error)
+        uni.showToast({
+          title: '选择车型失败',
+          icon: 'none'
+        })
+      } finally {
+        uni.hideLoading()
+      }
+    },
+
+    // 关闭车型选择器
+    closeModelSelector() {
+      this.showModelSelector = false
+      this.modelSearchText = ''
+      this.filterModelList()
+      // 恢复背景滚动
+      this.preventBodyScroll(false)
+      // 重置拖动状态
+      this.dragStartY = 0
+      this.dragCurrentY = 0
+      this.isDragging = false
+    },
+
+    // 阻止/恢复背景滚动
+    preventBodyScroll(prevent) {
+      // #ifdef H5
+      if (prevent) {
+        document.body.style.overflow = 'hidden'
+      } else {
+        document.body.style.overflow = ''
+      }
+      // #endif
+    },
+
+    // 拖动开始
+    onDragStart(e) {
+      if (!this.showModelSelector) return
+      const touch = e.touches[0]
+      this.dragStartY = touch.clientY
+      this.isDragging = true
+    },
+
+    // 拖动中
+    onDragMove(e) {
+      if (!this.isDragging || !this.showModelSelector) return
+      
+      const touch = e.touches[0]
+      const deltaY = touch.clientY - this.dragStartY
+      
+      // 只允许向下拖动
+      if (deltaY > 0) {
+        this.dragCurrentY = deltaY
+        // 添加阻力效果
+        if (deltaY > 100) {
+          this.dragCurrentY = 100 + (deltaY - 100) * 0.3
+        }
+      }
+    },
+
+    // 拖动结束
+    onDragEnd(e) {
+      if (!this.isDragging) return
+      
+      this.isDragging = false
+      
+      // 如果拖动距离超过阈值，关闭弹窗
+      if (this.dragCurrentY > 80) {
+        this.closeModelSelector()
+      } else {
+        // 否则回弹
+        this.dragCurrentY = 0
+      }
     },
 
     // 重启设备
@@ -656,6 +1181,7 @@ export default {
 
 .settings-content {
   flex: 1;
+  padding-bottom: calc(60px + env(safe-area-inset-bottom)); // 为TabBar留出空间
 }
 
 .loading-container {
@@ -690,26 +1216,94 @@ export default {
   border-radius: 8px;
   margin-bottom: 8px;
   transition: background-color 0.2s;
+  min-height: 64px; // 确保有足够的高度
   
   &:active {
     background-color: #4a5568;
+  }
+  
+  &.local-setting {
+    border-left: 3px solid #48bb78;
+  }
+  
+  &.dependent {
+    opacity: 0.5;
+  }
+  
+  // 车型选择项特殊布局：value值单独一行
+  &.model-selector-item {
+    flex-direction: column;
+    align-items: stretch;
+    
+    .setting-info {
+      margin-right: 0;
+      margin-bottom: 12px;
+    }
+    
+    .setting-value-full {
+      width: 100%;
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      padding-top: 12px;
+      border-top: 1px solid rgba(74, 85, 104, 0.3);
+      
+      .value-container {
+        width: 100%;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        position: relative;
+        
+        .value-text {
+          font-size: 16px;
+          color: #ffffff;
+          font-weight: 500;
+          text-align: center;
+          flex: 1;
+        }
+        
+        .arrow {
+          position: absolute;
+          right: 0;
+          font-size: 20px;
+          color: #ffffff;
+        }
+      }
+    }
   }
   
   .setting-info {
     flex: 1;
     display: flex;
     flex-direction: column;
+    justify-content: center;
+    min-width: 0; // 允许flex子元素收缩
+    margin-right: 12px; // 与右侧内容保持间距
+    overflow: hidden; // 防止内容溢出
     
     .setting-label {
       font-size: 16px;
       font-weight: 500;
       color: #ffffff;
-      margin-bottom: 4px;
+      margin-bottom: 6px;
+      line-height: 1.4;
+      word-break: break-word; // 允许长文本换行
+      overflow-wrap: break-word; // 兼容性更好的换行
     }
     
     .setting-desc {
-      font-size: 12px;
+      font-size: 13px;
       color: #a0aec0;
+      line-height: 1.5;
+      word-break: break-word; // 允许长文本换行
+      overflow-wrap: break-word; // 兼容性更好的换行
+      display: -webkit-box;
+      -webkit-line-clamp: 2; // 最多显示2行
+      line-clamp: 2; // 标准属性
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
   }
   
@@ -718,10 +1312,98 @@ export default {
     align-items: center;
     gap: 8px;
     
-    .switch-indicator,
+    .setting-switch {
+      transform: scale(0.9);
+    }
+    
+    .stepper {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      
+      .stepper-btn {
+        background-color: #4a5568;
+        border: none;
+        color: #e2e8f0;
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        font-size: 1.2rem;
+        cursor: pointer;
+        line-height: 30px;
+        text-align: center;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        
+        &:not(:disabled):active {
+          background-color: #4299e1;
+        }
+        
+        &:disabled {
+          opacity: 0.3;
+          pointer-events: none;
+        }
+      }
+      
+      .stepper-value {
+        font-weight: 500;
+        min-width: 40px;
+        text-align: center;
+        color: #4299e1;
+        font-size: 14px;
+      }
+    }
+    
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      
+      .btn-group-btn {
+        background-color: #4a5568;
+        border: 1px solid #4a5568;
+        color: #a0aec0;
+        padding: 8px 16px;
+        cursor: pointer;
+        transition: background-color 0.2s;
+        font-size: 14px;
+        white-space: nowrap;
+        
+        &:first-child {
+          border-radius: 8px 0 0 8px;
+        }
+        
+        &:last-child {
+          border-radius: 0 8px 8px 0;
+        }
+        
+        &:not(:last-child) {
+          border-right: none;
+        }
+        
+        &:active {
+          background-color: #4299e1;
+          color: #ffffff;
+        }
+        
+        &.active {
+          background-color: #4299e1;
+          color: #ffffff;
+        }
+      }
+    }
+    
+    .value-container {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    
     .value-text {
-      font-size: 14px;
-      color: #4299e1;
+      font-size: 15px;
+      color: #e2e8f0;
       font-weight: 500;
     }
     
@@ -761,6 +1443,288 @@ export default {
   
   .btn-text {
     font-size: 16px;
+  }
+}
+
+.model-popup-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  z-index: 9999;
+  display: flex;
+  align-items: flex-end;
+  animation: fadeIn 0.25s ease-out;
+  overflow: hidden;
+  touch-action: none; // 阻止默认触摸行为
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.model-selector-popup {
+  background-color: #1a202c;
+  border-radius: 20px 20px 0 0;
+  max-height: 85vh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  animation: slideUp 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s ease-out;
+  touch-action: pan-y; // 允许垂直滚动
+  
+  // 拖拽指示条
+  .popup-handle {
+    width: 40px;
+    height: 4px;
+    background-color: #4a5568;
+    border-radius: 2px;
+    margin: 8px auto 4px;
+  }
+  
+  .popup-header {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 12px 20px;
+    position: relative;
+    border-bottom: 1px solid rgba(74, 85, 104, 0.3);
+    touch-action: none; // 拖动区域阻止默认行为
+    user-select: none; // 禁止选择文本
+    
+    .popup-title {
+      font-size: 17px;
+      font-weight: 600;
+      color: #ffffff;
+      letter-spacing: 0.3px;
+    }
+    
+    .close-btn {
+      position: absolute;
+      right: 20px;
+      width: 36px;
+      height: 36px;
+      border-radius: 18px;
+      background-color: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 0.2s;
+      
+      .close-icon {
+        font-size: 20px;
+        color: #a0aec0;
+        line-height: 1;
+        font-weight: 300;
+      }
+      
+      &:active {
+        background-color: rgba(74, 85, 104, 0.3);
+      }
+    }
+  }
+  
+  .search-section {
+    padding: 12px 16px;
+    background-color: #1a202c;
+    
+    .search-wrapper {
+      display: flex;
+      align-items: center;
+      background-color: #2d3748;
+      border-radius: 12px;
+      padding: 0 12px;
+      border: 1px solid rgba(74, 85, 104, 0.5);
+      
+      .search-icon {
+        font-size: 16px;
+        margin-right: 8px;
+        opacity: 0.6;
+      }
+      
+      .search-input {
+        flex: 1;
+        padding: 12px 0;
+        background-color: transparent;
+        border: none;
+        color: #ffffff;
+        font-size: 15px;
+        line-height: 1.5;
+        
+        &::placeholder {
+          color: #718096;
+        }
+      }
+      
+      .search-clear {
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background-color: #4a5568;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-left: 8px;
+        
+        text {
+          font-size: 12px;
+          color: #ffffff;
+        }
+        
+        &:active {
+          background-color: #5a6578;
+        }
+      }
+    }
+  }
+  
+  .model-list-popup {
+    flex: 1;
+    max-height: calc(85vh - 140px);
+    background-color: #1a202c;
+  }
+  
+  .model-item-popup {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 20px;
+    min-height: 56px;
+    border-bottom: 1px solid rgba(45, 55, 72, 0.5);
+    transition: background-color 0.15s;
+    position: relative;
+    
+    &:active {
+      background-color: rgba(45, 55, 72, 0.6);
+    }
+    
+    &.active {
+      background-color: rgba(66, 153, 225, 0.15);
+      
+      .model-name {
+        color: #4299e1;
+        font-weight: 500;
+      }
+      
+      .check-icon-wrapper {
+        background-color: #4299e1;
+      }
+    }
+    
+    &.auto-option {
+      background-color: rgba(72, 187, 120, 0.1);
+      border-left: 3px solid #48bb78;
+      
+      .model-name {
+        color: #48bb78;
+        font-weight: 500;
+      }
+      
+      &.active {
+        background-color: rgba(72, 187, 120, 0.2);
+        
+        .check-icon-wrapper {
+          background-color: #48bb78;
+        }
+      }
+    }
+    
+    .model-item-content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      
+      .model-name {
+        font-size: 16px;
+        color: #e2e8f0;
+        line-height: 1.4;
+      }
+      
+      .model-desc {
+        font-size: 13px;
+        color: #a0aec0;
+        margin-top: 2px;
+      }
+    }
+    
+    .check-icon-wrapper {
+      width: 24px;
+      height: 24px;
+      border-radius: 12px;
+      background-color: #4299e1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-left: 12px;
+      flex-shrink: 0;
+      
+      .check-icon {
+        font-size: 14px;
+        color: #ffffff;
+        font-weight: bold;
+      }
+    }
+  }
+  
+  .brand-section-popup {
+    .brand-title-popup {
+      padding: 10px 20px;
+      background-color: #2d3748;
+      font-weight: 600;
+      color: #4299e1;
+      font-size: 13px;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      border-bottom: 1px solid rgba(74, 85, 104, 0.3);
+    }
+  }
+  
+  .no-results-popup {
+    padding: 60px 20px;
+    text-align: center;
+    
+    .no-results-icon {
+      font-size: 48px;
+      display: block;
+      margin-bottom: 16px;
+      opacity: 0.5;
+    }
+    
+    .no-results-text {
+      display: block;
+      font-size: 16px;
+      color: #a0aec0;
+      margin-bottom: 8px;
+      font-weight: 500;
+    }
+    
+    .no-results-hint {
+      display: block;
+      font-size: 14px;
+      color: #718096;
+    }
   }
 }
 
@@ -848,6 +1812,36 @@ export default {
         font-size: 14px;
         color: #a0aec0;
       }
+      
+      .number-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        
+        .number-btn {
+          width: 36px;
+          height: 36px;
+          border-radius: 6px;
+          border: 1px solid #4a5568;
+          background-color: #2d3748;
+          color: #ffffff;
+          font-size: 18px;
+          font-weight: 500;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 0;
+          
+          &:not(:disabled):active {
+            background-color: #4299e1;
+          }
+          
+          &:disabled {
+            opacity: 0.3;
+            pointer-events: none;
+          }
+        }
+      }
     }
     
     .special-value-hint {
@@ -858,47 +1852,6 @@ export default {
       
       .hint-text {
         font-size: 12px;
-        color: #4299e1;
-      }
-    }
-    
-    .number-controls {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: 16px;
-      padding: 12px;
-      background-color: #1a202c;
-      border-radius: 8px;
-      
-      .number-btn {
-        width: 40px;
-        height: 40px;
-        border-radius: 50%;
-        border: 1px solid #4a5568;
-        background-color: #2d3748;
-        color: #ffffff;
-        font-size: 20px;
-        font-weight: 500;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        
-        &:not(:disabled):active {
-          background-color: #4299e1;
-        }
-        
-        &:disabled {
-          opacity: 0.3;
-          pointer-events: none;
-        }
-      }
-      
-      .number-display {
-        flex: 1;
-        text-align: center;
-        font-size: 18px;
-        font-weight: 500;
         color: #4299e1;
       }
     }
@@ -1007,4 +1960,5 @@ export default {
   }
 }
 </style>
+
 

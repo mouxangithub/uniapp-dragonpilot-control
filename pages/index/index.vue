@@ -30,65 +30,130 @@
     <!-- 快捷控制按钮 -->
     <view class="quick-controls">
       <view class="control-row">
-        <button 
-          class="control-btn primary-btn"
-          :disabled="!isConnected"
-          @click="toggleHudMode"
-        >
-          <text class="btn-icon">{{ hudModeEnabled ? '👁️' : '📱' }}</text>
-          <text class="btn-text">{{ hudModeEnabled ? 'HUD模式' : '普通模式' }}</text>
-        </button>
 
         <button 
           class="control-btn secondary-btn"
           :disabled="!isConnected"
-          @click="showModelSelector = true"
-        >
-          <text class="btn-icon">🚗</text>
-          <text class="btn-text">车型选择</text>
-        </button>
-      </view>
-
-      <view class="control-row">
-        <button 
-          class="control-btn secondary-btn"
-          :disabled="!isConnected"
-          @click="navigateToSettings"
-        >
-          <text class="btn-icon">⚙️</text>
-          <text class="btn-text">详细设置</text>
-        </button>
-
-        <button 
-          class="control-btn secondary-btn"
-          :disabled="!isConnected"
-          @click="navigateToFiles"
+          @click="openFilesDialog"
         >
           <text class="btn-icon">📁</text>
-          <text class="btn-text">文件管理</text>
+          <text class="btn-text">文件</text>
+        </button>
+
+        <button 
+          class="control-btn secondary-btn"
+          :disabled="!isConnected"
+          @click="openSettingsDialog"
+        >
+          <text class="btn-icon">⚙️</text>
+          <text class="btn-text">设置</text>
         </button>
       </view>
     </view>
 
     <!-- 车型选择弹窗 -->
-    <uni-popup ref="modelPopup" type="bottom" :show="showModelSelector">
-      <view class="model-selector-popup">
-        <view class="popup-header">
-          <text class="popup-title">车型选择</text>
-          <button class="close-btn" @click="showModelSelector = false">
-            <text class="close-icon">×</text>
-          </button>
+    <view 
+      v-if="showModelSelector" 
+      class="model-popup-overlay" 
+      @click="closeModelSelector"
+      @touchmove.prevent
+    >
+      <view 
+        class="model-selector-popup" 
+        :style="{ transform: `translateY(${dragCurrentY}px)` }"
+        @click.stop
+        @touchstart="onDragStart"
+        @touchmove="onDragMove"
+        @touchend="onDragEnd"
+      >
+        <!-- 拖拽指示条 -->
+        <view class="popup-handle"></view>
+        
+        <!-- 标题栏（可拖动区域） -->
+        <view 
+          class="popup-header"
+          @touchstart.stop="onDragStart"
+          @touchmove.stop="onDragMove"
+          @touchend.stop="onDragEnd"
+        >
+          <text class="popup-title">选择车型</text>
+          <view class="close-btn" @click="closeModelSelector">
+            <text class="close-icon">✕</text>
+          </view>
         </view>
-        <ModelSelector
-          :deviceIP="deviceIP"
-          @model-selected="onModelSelected"
-        />
+        
+        <!-- 搜索框 -->
+        <view class="search-section">
+          <view class="search-wrapper">
+            <text class="search-icon">🔍</text>
+            <input
+              v-model="modelSearchText"
+              class="search-input"
+              type="text"
+              placeholder="搜索车型..."
+              @input="filterModelList"
+            />
+            <view v-if="modelSearchText" class="search-clear" @click="clearSearch">
+              <text>✕</text>
+            </view>
+          </view>
+        </view>
+        
+        <!-- 车型列表 -->
+        <scroll-view scroll-y class="model-list-popup" :scroll-top="scrollTop">
+          <!-- AUTO选项 -->
+          <view 
+            class="model-item-popup auto-option"
+            :class="{ active: selectedModel === '' }"
+            @click="selectModel('')"
+          >
+            <view class="model-item-content">
+              <text class="model-name">[AUTO] 自动检测</text>
+              <text class="model-desc">自动识别车辆型号</text>
+            </view>
+            <view v-if="selectedModel === ''" class="check-icon-wrapper">
+              <text class="check-icon">✓</text>
+            </view>
+          </view>
+          
+          <!-- 按品牌分组 -->
+          <template v-for="(models, brand) in filteredModelList" :key="brand">
+            <view class="brand-section-popup">
+              <view class="brand-title-popup">{{ brand }}</view>
+              <view 
+                v-for="model in models"
+                :key="model"
+                class="model-item-popup"
+                :class="{ active: model === selectedModel }"
+                @click="selectModel(model)"
+              >
+                <view class="model-item-content">
+                  <text class="model-name">{{ model }}</text>
+                </view>
+                <view v-if="model === selectedModel" class="check-icon-wrapper">
+                  <text class="check-icon">✓</text>
+                </view>
+              </view>
+            </view>
+          </template>
+          
+          <!-- 无搜索结果 -->
+          <view v-if="hasNoModelResults" class="no-results-popup">
+            <text class="no-results-icon">🔍</text>
+            <text class="no-results-text">未找到匹配的车型</text>
+            <text class="no-results-hint">请尝试其他关键词</text>
+          </view>
+        </scroll-view>
       </view>
-    </uni-popup>
+    </view>
 
     <!-- 截图预览弹窗 -->
-    <uni-popup ref="snapshotPopup" type="center" :show="showSnapshot">
-      <view class="snapshot-preview">
+    <view 
+      v-if="showSnapshot" 
+      class="snapshot-overlay" 
+      @click="showSnapshot = false"
+    >
+      <view class="snapshot-preview" @click.stop>
         <image 
           v-if="snapshotPath" 
           :src="snapshotPath" 
@@ -100,40 +165,69 @@
           <button class="action-btn secondary" @click="showSnapshot = false">关闭</button>
         </view>
       </view>
-    </uni-popup>
+    </view>
 
-    <!-- 连接设置弹窗 -->
-    <uni-popup ref="connectPopup" type="center" :show="showConnectDialog">
-      <view class="connect-dialog">
+    <!-- 设备连接弹窗 -->
+    <ConnectDialog
+      :show="showConnectDialog"
+      :currentIP="deviceIP"
+      @close="showConnectDialog = false"
+      @connected="onDeviceConnected"
+    />
+
+    <!-- 文件弹窗 -->
+    <view 
+      v-if="showFilesDialog" 
+      class="dialog-overlay" 
+      @click="closeFilesDialog"
+      @touchmove.prevent
+    >
+      <view 
+        class="dialog-content files-dialog"
+        @click.stop
+      >
         <view class="dialog-header">
-          <text class="dialog-title">设备连接</text>
-        </view>
-        <view class="dialog-content">
-          <view class="input-group">
-            <text class="input-label">设备IP地址</text>
-            <input 
-              v-model="tempDeviceIP"
-              class="ip-input"
-              placeholder="请连接"
-              type="text"
-            />
-          </view>
-          <view class="connection-help">
-            <text class="help-text">请确保手机与DragonPilot设备在同一局域网</text>
+          <text class="dialog-title">文件管理</text>
+          <view class="close-btn" @click="closeFilesDialog">
+            <text class="close-icon">✕</text>
           </view>
         </view>
-        <view class="dialog-actions">
-          <button class="dialog-btn secondary" @click="showConnectDialog = false">取消</button>
-          <button class="dialog-btn primary" @click="connectToDevice">连接</button>
+        <view class="dialog-body">
+          <FilesDialog :deviceIP="deviceIP" @play-video="handlePlayVideo" />
         </view>
       </view>
-    </uni-popup>
+    </view>
+
+    <!-- 设置弹窗 -->
+    <view 
+      v-if="showSettingsDialog" 
+      class="dialog-overlay" 
+      @click="closeSettingsDialog"
+      @touchmove.prevent
+    >
+      <view 
+        class="dialog-content settings-dialog"
+        @click.stop
+      >
+        <view class="dialog-header">
+          <text class="dialog-title">设置</text>
+          <view class="close-btn" @click="closeSettingsDialog">
+            <text class="close-icon">✕</text>
+          </view>
+        </view>
+        <view class="dialog-body">
+          <SettingsDialog :deviceIP="deviceIP" />
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
 <script>
 import VideoPlayer from '@/components/video-player/video-player.vue'
-import ModelSelector from '@/components/model-selector/model-selector.vue'
+import ConnectDialog from '@/components/connect-dialog/connect-dialog.vue'
+import FilesDialog from '@/components/files-dialog/files-dialog.vue'
+import SettingsDialog from '@/components/settings-dialog/settings-dialog.vue'
 import DeviceAPI from '@/api/device'
 import SettingsAPI from '@/api/settings'
 
@@ -141,21 +235,34 @@ export default {
   name: 'Index',
   components: {
     VideoPlayer,
-    ModelSelector
+    ConnectDialog,
+    FilesDialog,
+    SettingsDialog
   },
   data() {
     return {
       deviceIP: '10.255.128.114',
-      tempDeviceIP: '10.255.128.114',
       isConnected: false,
       autoConnect: true,
       showModelSelector: false,
       showSnapshot: false,
       showConnectDialog: false,
+      showFilesDialog: false,
+      showSettingsDialog: false,
       snapshotPath: '',
       hudModeEnabled: false,
       deviceAPI: null,
-      settingsAPI: null
+      settingsAPI: null,
+      // 车型选择相关
+      modelSearchText: '',
+      selectedModel: '',
+      modelList: {},
+      filteredModelList: {},
+      scrollTop: 0,
+      // 拖动相关
+      dragStartY: 0,
+      dragCurrentY: 0,
+      isDragging: false
     }
   },
   computed: {
@@ -167,6 +274,10 @@ export default {
     },
     connectionStatusText() {
       return this.isConnected ? '已连接' : '未连接'
+    },
+    hasNoModelResults() {
+      return this.modelSearchText && 
+             Object.keys(this.filteredModelList).length === 0
     }
   },
   watch: {
@@ -176,11 +287,30 @@ export default {
         this.saveDeviceIP(newIP)
       },
       immediate: true
+    },
+    showModelSelector(newVal) {
+      this.preventBodyScroll(newVal)
+    },
+    showConnectDialog(newVal) {
+      this.preventBodyScroll(newVal)
+    },
+    showSnapshot(newVal) {
+      this.preventBodyScroll(newVal)
+    },
+    showFilesDialog(newVal) {
+      this.preventBodyScroll(newVal)
+    },
+    showSettingsDialog(newVal) {
+      this.preventBodyScroll(newVal)
     }
   },
   created() {
     this.loadSavedDeviceIP()
     this.initAPIs()
+    // 预加载车型列表
+    if (this.deviceAPI) {
+      this.loadModels()
+    }
   },
   methods: {
     // 初始化API实例
@@ -197,7 +327,6 @@ export default {
         const savedIP = uni.getStorageSync('dragonpilot_device_ip')
         if (savedIP) {
           this.deviceIP = savedIP
-          this.tempDeviceIP = savedIP
         }
       } catch (error) {
         console.error('加载设备IP失败:', error)
@@ -213,58 +342,16 @@ export default {
       }
     },
 
-    // 连接设备
-    async connectToDevice() {
-      if (!this.tempDeviceIP) {
-        uni.showToast({
-          title: '请输入设备IP',
-          icon: 'none'
-        })
-        return
-      }
-
-      // 验证IP格式
-      const ipRegex = /^(\d{1,3}\.){3}\d{1,3}$/
-      if (!ipRegex.test(this.tempDeviceIP)) {
-        uni.showToast({
-          title: '请输入有效的IP地址',
-          icon: 'none'
-        })
-        return
-      }
-
-      uni.showLoading({
-        title: '连接中...'
-      })
-
-      try {
-        // 创建临时API实例测试连接
-        const tempAPI = new DeviceAPI(this.tempDeviceIP)
-        const result = await tempAPI.testConnection()
-        
-        if (result.success) {
-          this.deviceIP = this.tempDeviceIP
-          this.saveDeviceIP(this.tempDeviceIP)
-          this.initAPIs()
-          this.showConnectDialog = false
-          this.isConnected = true
-
-          uni.showToast({
-            title: '连接成功',
-            icon: 'success'
-          })
-        } else {
-          throw new Error(result.message)
-        }
-      } catch (error) {
-        console.error('连接设备失败:', error)
-        uni.showToast({
-          title: '连接失败: ' + (error.message || '网络错误'),
-          icon: 'none',
-          duration: 2000
-        })
-      } finally {
-        uni.hideLoading()
+    // 设备连接成功回调
+    onDeviceConnected(ip) {
+      this.deviceIP = ip
+      this.saveDeviceIP(ip)
+      this.initAPIs()
+      this.isConnected = true
+      
+      // 预加载车型列表
+      if (this.deviceAPI) {
+        this.loadModels()
       }
     },
 
@@ -329,15 +416,202 @@ export default {
       // #endif
     },
 
-    // 车型选择完成
-    onModelSelected(model) {
-      console.log('选择车型:', model)
-      this.showModelSelector = false
+    // 阻止/恢复背景滚动
+    preventBodyScroll(prevent) {
+      // #ifdef H5
+      if (prevent) {
+        document.body.style.overflow = 'hidden'
+      } else {
+        document.body.style.overflow = ''
+      }
+      // #endif
+    },
+
+    // 打开车型选择器
+    openModelSelector() {
+      console.log('打开车型选择器')
+      // 确保车型列表已加载
+      if (Object.keys(this.modelList).length === 0) {
+        this.loadModels()
+      } else {
+        // 重置搜索
+        this.modelSearchText = ''
+        this.filterModelList()
+      }
       
-      uni.showToast({
-        title: '车型已更新',
-        icon: 'success'
+      this.showModelSelector = true
+      // 阻止背景滚动
+      this.preventBodyScroll(true)
+      // 重置拖动状态
+      this.dragStartY = 0
+      this.dragCurrentY = 0
+      this.isDragging = false
+    },
+
+    // 打开文件弹窗
+    openFilesDialog() {
+      this.showFilesDialog = true
+    },
+
+    // 关闭文件弹窗
+    closeFilesDialog() {
+      this.showFilesDialog = false
+    },
+
+    // 打开设置弹窗
+    openSettingsDialog() {
+      this.showSettingsDialog = true
+    },
+
+    // 关闭设置弹窗
+    closeSettingsDialog() {
+      this.showSettingsDialog = false
+    },
+
+    // 处理视频播放
+    handlePlayVideo(file) {
+      // 可以在这里处理视频播放逻辑
+      console.log('播放视频:', file)
+      this.closeFilesDialog()
+    },
+
+    // 加载车型列表
+    async loadModels() {
+      if (!this.deviceAPI) return
+      
+      try {
+        const data = await this.deviceAPI.getModels()
+        this.modelList = data.model_list || {}
+        // 只有当API返回了selected_model时才更新，避免覆盖已选择的值
+        if (data.selected_model !== undefined && data.selected_model !== null) {
+          this.selectedModel = data.selected_model
+        }
+        this.filterModelList()
+      } catch (error) {
+        console.error('加载车型列表失败:', error)
+        // 失败时不清空已选择的车型，只清空列表
+        this.modelList = {}
+        // 不重置selectedModel，保持当前选择
+        this.filterModelList()
+      }
+    },
+
+    // 过滤车型列表
+    filterModelList() {
+      if (!this.modelSearchText.trim()) {
+        this.filteredModelList = { ...this.modelList }
+        return
+      }
+
+      const searchTerm = this.modelSearchText.toLowerCase()
+      const filtered = {}
+
+      Object.keys(this.modelList).forEach(brand => {
+        const brandMatch = brand.toLowerCase().includes(searchTerm)
+        const matchedModels = this.modelList[brand].filter(model => 
+          model.toLowerCase().includes(searchTerm) || brandMatch
+        )
+
+        if (matchedModels.length > 0) {
+          filtered[brand] = matchedModels
+        }
       })
+
+      this.filteredModelList = filtered
+      // 重置滚动位置
+      this.scrollTop = 0
+    },
+
+    // 清除搜索
+    clearSearch() {
+      this.modelSearchText = ''
+      this.filterModelList()
+    },
+
+    // 选择车型
+    async selectModel(model) {
+      if (!this.deviceAPI) return
+      
+      if (model === this.selectedModel) {
+        this.closeModelSelector()
+        return
+      }
+
+      uni.showLoading({
+        title: '正在选择...'
+      })
+
+      try {
+        await this.deviceAPI.selectModel(model)
+        this.selectedModel = model
+        this.closeModelSelector()
+        
+        uni.showToast({
+          title: '车型已更新',
+          icon: 'success'
+        })
+      } catch (error) {
+        console.error('选择车型失败:', error)
+        uni.showToast({
+          title: '选择车型失败',
+          icon: 'none'
+        })
+      } finally {
+        uni.hideLoading()
+      }
+    },
+
+    // 关闭车型选择器
+    closeModelSelector() {
+      this.showModelSelector = false
+      this.modelSearchText = ''
+      this.filterModelList()
+      // 恢复背景滚动
+      this.preventBodyScroll(false)
+      // 重置拖动状态
+      this.dragStartY = 0
+      this.dragCurrentY = 0
+      this.isDragging = false
+    },
+
+    // 拖动开始
+    onDragStart(e) {
+      if (!this.showModelSelector) return
+      const touch = e.touches[0]
+      this.dragStartY = touch.clientY
+      this.isDragging = true
+    },
+
+    // 拖动中
+    onDragMove(e) {
+      if (!this.isDragging || !this.showModelSelector) return
+      
+      const touch = e.touches[0]
+      const deltaY = touch.clientY - this.dragStartY
+      
+      // 只允许向下拖动
+      if (deltaY > 0) {
+        this.dragCurrentY = deltaY
+        // 添加阻力效果
+        if (deltaY > 100) {
+          this.dragCurrentY = 100 + (deltaY - 100) * 0.3
+        }
+      }
+    },
+
+    // 拖动结束
+    onDragEnd(e) {
+      if (!this.isDragging) return
+      
+      this.isDragging = false
+      
+      // 如果拖动距离超过阈值，关闭弹窗
+      if (this.dragCurrentY > 80) {
+        this.closeModelSelector()
+      } else {
+        // 否则回弹
+        this.dragCurrentY = 0
+      }
     },
 
     // 切换HUD模式
@@ -363,32 +637,26 @@ export default {
       }
     },
 
-    // 导航到设置页面
-    navigateToSettings() {
-      uni.navigateTo({
-        url: '/pages/settings/settings?deviceIP=' + encodeURIComponent(this.deviceIP)
-      })
-    },
-
-    // 导航到文件管理页面
-    navigateToFiles() {
-      uni.navigateTo({
-        url: '/pages/files/files?deviceIP=' + encodeURIComponent(this.deviceIP)
-      })
-    }
   }
 }
 </script>
 
 <style lang="scss" scoped>
 .container {
-  flex: 1;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   flex-direction: column;
   background-color: #1a202c;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .status-bar {
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -450,35 +718,37 @@ export default {
 .video-section {
   flex: 1;
   background-color: #000000;
-  min-height: 200px;
+  min-height: 0;
+  height: 0;
+  overflow: hidden;
 }
 
 .quick-controls {
-  padding: 20px;
+  flex-shrink: 0;
+  padding: 16px 20px;
   background-color: #2d3748;
   border-top: 1px solid #4a5568;
+  padding-bottom: calc(16px + 50px + env(safe-area-inset-bottom)); // 为tabBar和安全区域留出空间
 }
 
 .control-row {
   display: flex;
   gap: 12px;
-  margin-bottom: 12px;
-  
-  &:last-child {
-    margin-bottom: 0;
-  }
 }
 
 .control-btn {
   flex: 1;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  padding: 16px 12px;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 16px;
   border-radius: 12px;
   border: none;
-  font-size: 12px;
+  font-size: 14px;
   transition: all 0.2s;
+  min-height: 48px; // 确保触摸区域足够大
   
   &:disabled {
     opacity: 0.5;
@@ -487,12 +757,13 @@ export default {
   
   .btn-icon {
     font-size: 20px;
-    margin-bottom: 4px;
+    line-height: 1;
   }
   
   .btn-text {
-    font-size: 12px;
+    font-size: 14px;
     font-weight: 500;
+    line-height: 1;
   }
   
   &.primary-btn {
@@ -501,6 +772,7 @@ export default {
     
     &:not(:disabled):active {
       background-color: #3182ce;
+      transform: scale(0.98);
     }
   }
   
@@ -510,44 +782,396 @@ export default {
     
     &:not(:disabled):active {
       background-color: #2d3748;
+      transform: scale(0.98);
     }
+  }
+}
+
+// 车型选择弹窗遮罩层
+.model-popup-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  z-index: 9999;
+  display: flex;
+  align-items: flex-end;
+  animation: fadeIn 0.25s ease-out;
+  overflow: hidden;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
   }
 }
 
 .model-selector-popup {
-  background-color: #2d3748;
-  border-radius: 16px 16px 0 0;
-  max-height: 80vh;
-}
-
-.popup-header {
+  background-color: #1a202c;
+  border-radius: 20px 20px 0 0;
+  max-height: 85vh;
+  width: 100%;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px 20px;
-  border-bottom: 1px solid #4a5568;
+  flex-direction: column;
+  animation: slideUp 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s ease-out;
+  touch-action: pan-y; // 允许垂直滚动
   
-  .popup-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: #ffffff;
+  // 拖拽指示条
+  .popup-handle {
+    width: 40px;
+    height: 4px;
+    background-color: #4a5568;
+    border-radius: 2px;
+    margin: 8px auto 4px;
   }
   
-  .close-btn {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    border: none;
-    background-color: transparent;
+  .popup-header {
     display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 12px 20px;
+    position: relative;
+    border-bottom: 1px solid rgba(74, 85, 104, 0.3);
+    touch-action: none; // 拖动区域阻止默认行为
+    user-select: none; // 禁止选择文本
+    
+    .popup-title {
+      font-size: 17px;
+      font-weight: 600;
+      color: #ffffff;
+      letter-spacing: 0.3px;
+    }
+    
+    .close-btn {
+      position: absolute;
+      right: 20px;
+      width: 36px;
+      height: 36px;
+      border-radius: 18px;
+      background-color: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 0.2s;
+      
+      .close-icon {
+        font-size: 20px;
+        color: #a0aec0;
+        line-height: 1;
+        font-weight: 300;
+      }
+      
+      &:active {
+        background-color: rgba(74, 85, 104, 0.3);
+      }
+    }
+  }
+  
+  .search-section {
+    padding: 12px 16px;
+    background-color: #1a202c;
+    
+    .search-wrapper {
+      display: flex;
+      align-items: center;
+      background-color: #2d3748;
+      border-radius: 12px;
+      padding: 0 12px;
+      border: 1px solid rgba(74, 85, 104, 0.5);
+      
+      .search-icon {
+        font-size: 16px;
+        margin-right: 8px;
+        opacity: 0.6;
+      }
+      
+      .search-input {
+        flex: 1;
+        padding: 12px 0;
+        background-color: transparent;
+        border: none;
+        color: #ffffff;
+        font-size: 15px;
+        line-height: 1.5;
+        
+        &::placeholder {
+          color: #718096;
+        }
+      }
+      
+      .search-clear {
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background-color: #4a5568;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-left: 8px;
+        
+        text {
+          font-size: 12px;
+          color: #ffffff;
+        }
+        
+        &:active {
+          background-color: #5a6578;
+        }
+      }
+    }
+  }
+  
+  .model-list-popup {
+    flex: 1;
+    max-height: calc(85vh - 140px);
+    background-color: #1a202c;
+  }
+  
+  .model-item-popup {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 20px;
+    min-height: 56px;
+    border-bottom: 1px solid rgba(45, 55, 72, 0.5);
+    transition: background-color 0.15s;
+    position: relative;
+    
+    &:active {
+      background-color: rgba(45, 55, 72, 0.6);
+    }
+    
+    &.active {
+      background-color: rgba(66, 153, 225, 0.15);
+      
+      .model-name {
+        color: #4299e1;
+        font-weight: 500;
+      }
+      
+      .check-icon-wrapper {
+        background-color: #4299e1;
+      }
+    }
+    
+    &.auto-option {
+      background-color: rgba(72, 187, 120, 0.1);
+      border-left: 3px solid #48bb78;
+      
+      .model-name {
+        color: #48bb78;
+        font-weight: 500;
+      }
+      
+      &.active {
+        background-color: rgba(72, 187, 120, 0.2);
+        
+        .check-icon-wrapper {
+          background-color: #48bb78;
+        }
+      }
+    }
+    
+    .model-item-content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      
+      .model-name {
+        font-size: 16px;
+        color: #e2e8f0;
+        line-height: 1.4;
+      }
+      
+      .model-desc {
+        font-size: 13px;
+        color: #a0aec0;
+        margin-top: 2px;
+      }
+    }
+    
+    .check-icon-wrapper {
+      width: 24px;
+      height: 24px;
+      border-radius: 12px;
+      background-color: #4299e1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-left: 12px;
+      flex-shrink: 0;
+      
+      .check-icon {
+        font-size: 14px;
+        color: #ffffff;
+        font-weight: bold;
+      }
+    }
+  }
+  
+  .brand-section-popup {
+    .brand-title-popup {
+      padding: 10px 20px;
+      background-color: #2d3748;
+      font-weight: 600;
+      color: #4299e1;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+  }
+  
+  .no-results-popup {
+    display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    padding: 60px 20px;
+    text-align: center;
     
-    .close-icon {
-      font-size: 20px;
+    .no-results-icon {
+      font-size: 48px;
+      margin-bottom: 16px;
+      opacity: 0.5;
+    }
+    
+    .no-results-text {
+      font-size: 16px;
+      color: #e2e8f0;
+      font-weight: 500;
+      margin-bottom: 8px;
+    }
+    
+    .no-results-hint {
+      font-size: 14px;
       color: #a0aec0;
     }
   }
+
+  // 文件和设置弹窗样式
+  .dialog-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    z-index: 1000;
+    animation: fadeIn 0.3s;
+  }
+
+  .dialog-content {
+    width: 100%;
+    max-height: 90vh;
+    background-color: #1a202c;
+    border-radius: 16px 16px 0 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: slideUp 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.3);
+  }
+
+  .dialog-header {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid rgba(74, 85, 104, 0.3);
+    background-color: #2d3748;
+
+    .dialog-title {
+      font-size: 18px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .close-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 16px;
+      background-color: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 0.2s;
+
+      &:active {
+        background-color: rgba(74, 85, 104, 0.3);
+      }
+
+      .close-icon {
+        font-size: 20px;
+        color: #a0aec0;
+        line-height: 1;
+        font-weight: 300;
+      }
+    }
+  }
+
+  .dialog-body {
+    flex: 1;
+    overflow: hidden;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  @keyframes fadeIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes scaleIn {
+    from {
+      transform: scale(0.9);
+      opacity: 0;
+    }
+    to {
+      transform: scale(1);
+      opacity: 1;
+    }
+  }
+}
+
+// 截图预览弹窗遮罩层
+.snapshot-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.7);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: fadeIn 0.25s ease-out;
 }
 
 .snapshot-preview {
@@ -556,6 +1180,18 @@ export default {
   padding: 20px;
   margin: 20px;
   max-width: 320px;
+  animation: scaleIn 0.25s ease-out;
+}
+
+@keyframes scaleIn {
+  from {
+    transform: scale(0.9);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 .snapshot-image {
@@ -586,87 +1222,4 @@ export default {
   }
 }
 
-.connect-dialog {
-  background-color: #2d3748;
-  border-radius: 12px;
-  padding: 24px;
-  margin: 40px 20px;
-  max-width: 320px;
-}
-
-.dialog-header {
-  text-align: center;
-  margin-bottom: 24px;
-  
-  .dialog-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: #ffffff;
-  }
-}
-
-.dialog-content {
-  margin-bottom: 24px;
-  
-  .input-group {
-    margin-bottom: 16px;
-    
-    .input-label {
-      display: block;
-      font-size: 14px;
-      color: #a0aec0;
-      margin-bottom: 8px;
-    }
-    
-    .ip-input {
-      width: 100%;
-      padding: 12px;
-      border: 1px solid #4a5568;
-      border-radius: 8px;
-      background-color: #1a202c;
-      color: #ffffff;
-      font-size: 16px;
-      
-      &::placeholder {
-        color: #718096;
-      }
-    }
-  }
-  
-  .connection-help {
-    padding: 12px;
-    background-color: rgba(66, 153, 225, 0.1);
-    border-radius: 8px;
-    
-    .help-text {
-      font-size: 12px;
-      color: #4299e1;
-      line-height: 1.4;
-    }
-  }
-}
-
-.dialog-actions {
-  display: flex;
-  gap: 12px;
-  
-  .dialog-btn {
-    flex: 1;
-    padding: 12px;
-    border-radius: 8px;
-    border: none;
-    font-size: 16px;
-    font-weight: 500;
-    
-    &.primary {
-      background-color: #4299e1;
-      color: #ffffff;
-    }
-    
-    &.secondary {
-      background-color: #4a5568;
-      color: #e2e8f0;
-    }
-  }
-}
 </style>

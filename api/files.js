@@ -9,12 +9,10 @@ class FilesAPI {
   // 获取文件列表
   async getFiles(path = '/') {
     try {
+      const queryPath = encodeURIComponent(path)
       const response = await request({
-        url: `${this.baseURL}/api/files`,
+        url: `${this.baseURL}/api/files?path=${queryPath}`,
         method: 'GET',
-        data: {
-          path: path
-        },
         timeout: 10000
       })
       return response.data
@@ -27,10 +25,23 @@ class FilesAPI {
   // 下载文件
   async downloadFile(filePath) {
     try {
-      const downloadUrl = `${this.baseURL}/download/${encodeURIComponent(filePath)}`
+      // 确保路径以/开头，如果不是则添加
+      const normalizedPath = filePath.startsWith('/') ? filePath.substring(1) : filePath
+      const downloadUrl = `${this.baseURL}/download/${encodeURIComponent(normalizedPath)}`
       return downloadUrl
     } catch (error) {
       console.error('获取下载链接失败:', error)
+      throw error
+    }
+  }
+
+  // 获取播放器页面URL（用于.ts文件）
+  getPlayerUrl(filePath) {
+    try {
+      const normalizedPath = filePath.startsWith('/') ? filePath.substring(1) : filePath
+      return `${this.baseURL}/api/play?file=${encodeURIComponent(normalizedPath)}`
+    } catch (error) {
+      console.error('获取播放器URL失败:', error)
       throw error
     }
   }
